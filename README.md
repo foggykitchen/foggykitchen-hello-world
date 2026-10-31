@@ -163,6 +163,13 @@ The private-AKS CI/CD YAML additionally:
 
 ---
 
+## Related technical articles
+
+- [Azure DevOps with Terraform: Build and Deploy to Private AKS](https://foggykitchen.com/2026/10/26/azure-devops-with-terraform-private-aks-delivery/)
+  — See how this application's Azure Pipelines YAML builds and smoke-tests the image, publishes it to private ACR and deploys the exact digest to AKS.
+
+---
+
 ## License
 
 Licensed under the **Universal Permissive License (UPL), Version 1.0**.
