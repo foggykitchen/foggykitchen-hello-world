@@ -99,7 +99,7 @@ stages:
           resolved = value and value != "$" + "(secretVar)"
           result = subprocess.run(
               ["az", "keyvault", "secret", "show", "--vault-name", os.environ["KEY_VAULT_NAME"],
-               "--name", os.environ["SECRET_NAME"], "--query", "value", "--output", "json", "--only-show-errors"],
+               "--name", os.environ["KV_ITEM_NAME"], "--query", "value", "--output", "json", "--only-show-errors"],
               capture_output=True, text=True, check=False)
           try:
               expected = json.loads(result.stdout) if result.returncode == 0 else None
@@ -113,4 +113,4 @@ stages:
       env:
         VG_SECRET: $(secretVar)
         KEY_VAULT_NAME: $(keyVaultName)
-        SECRET_NAME: $(secretName)
+        KV_ITEM_NAME: $(secretName)
