@@ -9,3 +9,11 @@ The caller supplies an existing workload-identity-federated Azure service connec
 The final step compares the variable-group secret with a fresh vault read in memory, reports only MATCH/MISMATCH and length, and fails for empty, unresolved or different values. It suppresses vault command output and never prints either secret or its digest. The pipeline identity needs Get/List on that vault. The function itself does not return secret material.
 
 Microsoft-hosted agents need reachable Function App/SCM and vault endpoints. Private endpoints need a separately configured self-hosted agent. Deployment permissions and actual runtime behavior must be validated by the caller; this change has not run a cloud pipeline.
+
+The verification task maps the vault item name to `KV_ITEM_NAME`. Azure Pipelines
+reserves environment prefixes such as `secret`; do not use `SECRET_NAME` as an
+explicit environment key. The variable-group contract (`secretName`, `secretVar`)
+is unchanged; values are mapped explicitly into safe task environment names.
+
+Offline verification: `python3 -m unittest discover -s tests -v` (requires PyYAML).
+Tests exercise the actual inline verifier with synthetic values and no Azure calls.
