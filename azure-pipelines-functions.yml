@@ -1,0 +1,116 @@
+# Caller-owned delivery pipeline. Runs require an explicit operator action.
+trigger: none
+pr: none
+parameters:
+- name: azureServiceConnection
+  type: string
+  default: functions-oidc
+- name: configurationGroup
+  type: string
+  default: functions-configuration
+- name: secretsGroup
+  type: string
+  default: functions-secrets
+variables:
+- group: ${{ parameters.configurationGroup }}
+- group: ${{ parameters.secretsGroup }}
+pool:
+  vmImage: ubuntu-24.04
+stages:
+- stage: Build
+  jobs:
+  - job: Package
+    steps:
+    - checkout: self
+    - task: UsePythonVersion@0
+      inputs:
+        versionSpec: '3.12'
+    - bash: |
+        set -euo pipefail
+        python -m pip install -r functions/requirements.txt --target functions/.python_packages/lib/site-packages
+        python -m compileall -q functions/function_app.py
+      displayName: Install package dependencies
+    - task: ArchiveFiles@2
+      inputs:
+        rootFolderOrFile: functions
+        includeRootFolder: false
+        archiveType: zip
+        archiveFile: $(Build.ArtifactStagingDirectory)/function.zip
+        replaceExistingArchive: true
+    - bash: |
+        set -euo pipefail
+        cd "$(Build.ArtifactStagingDirectory)"
+        sha256sum function.zip | tee function.zip.sha256
+      displayName: Record package digest
+    - publish: $(Build.ArtifactStagingDirectory)
+      artifact: function-package
+- stage: Deploy
+  dependsOn: Build
+  jobs:
+  - job: DeployAndVerify
+    steps:
+    - checkout: none
+    - download: current
+      artifact: function-package
+    - bash: |
+        set -euo pipefail
+        cd "$(Pipeline.Workspace)/function-package"
+        sha256sum --check function.zip.sha256
+      displayName: Verify downloaded package digest
+    - task: AzureFunctionApp@2
+      inputs:
+        azureSubscription: ${{ parameters.azureServiceConnection }}
+        appType: functionAppLinux
+        appName: $(functionAppName)
+        resourceGroupName: $(resourceGroupName)
+        package: $(Pipeline.Workspace)/function-package/function.zip
+        runtimeStack: PYTHON|3.12
+        deploymentMethod: runFromPackage
+    - bash: |
+        set -euo pipefail
+        for attempt in $(seq 1 30); do
+          code=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 20 "https://${FUNCTION_APP_NAME}.azurewebsites.net/api/hello") || code=000
+          if [ "$code" = 200 ]; then printf 'HTTP 200\n'; exit 0; fi
+          sleep 10
+        done
+        printf 'HTTP verification failed\n'
+        exit 1
+      displayName: Verify HTTP 200
+      env:
+        FUNCTION_APP_NAME: $(functionAppName)
+    - task: AzureCLI@2
+      displayName: Verify Key Vault variable group resolution
+      inputs:
+        azureSubscription: ${{ parameters.azureServiceConnection }}
+        scriptType: bash
+        scriptLocation: inlineScript
+        visibleAzLogin: false
+        inlineScript: |
+          set -euo pipefail
+          set +x
+          python3 - <<'PYCODE'
+          import hashlib
+          import hmac
+          import json
+          import os
+          import subprocess
+          import sys
+          value = os.environ.get("VG_SECRET", "")
+          resolved = value and value != "$" + "(secretVar)"
+          result = subprocess.run(
+              ["az", "keyvault", "secret", "show", "--vault-name", os.environ["KEY_VAULT_NAME"],
+               "--name", os.environ["SECRET_NAME"], "--query", "value", "--output", "json", "--only-show-errors"],
+              capture_output=True, text=True, check=False)
+          try:
+              expected = json.loads(result.stdout) if result.returncode == 0 else None
+          except (ValueError, TypeError):
+              expected = None
+          match = bool(resolved and isinstance(expected, str) and expected and hmac.compare_digest(
+              hashlib.sha256(value.encode()).digest(), hashlib.sha256(expected.encode()).digest()))
+          print(("MATCH" if match else "MISMATCH") + " length=" + str(len(value) if resolved else 0))
+          sys.exit(0 if match else 1)
+          PYCODE
+      env:
+        VG_SECRET: $(secretVar)
+        KEY_VAULT_NAME: $(keyVaultName)
+        SECRET_NAME: $(secretName)
